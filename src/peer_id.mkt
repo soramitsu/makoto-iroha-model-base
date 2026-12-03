@@ -1,0 +1,116 @@
+use payload::Layout;
+
+pub fn ed25519_key(data: &[u8], start: usize, end: usize) -> Option<[u8; 32]> {
+    // One compact field, an eight-byte sequence count, and 33 framed bytes.
+    if end > data.len() || start > end || end - start != 75 {
+        return None;
+    }
+    let field = match payload::read_field(&data, start, end, Layout::Compact) {
+        Some(v) => v,
+        None => {
+            return None;
+        }
+    };
+    if field.end != end {
+        return None;
+    }
+    let count = match payload::read_count(&data, field.start, end, Layout::Compact) {
+        Some(v) => v,
+        None => {
+            return None;
+        }
+    };
+    if count.value != 33 {
+        return None;
+    }
+    let mut algorithm = [0u8; 1];
+    let raw_next = payload::read_array(&data, count.next, end, Layout::Compact, &mut algorithm);
+    let next = match raw_next {
+        Some(v) => v,
+        None => {
+            return None;
+        }
+    };
+    if algorithm[0] != 0 {
+        return None;
+    }
+    let mut key = [0u8; 32];
+    let finish = payload::read_array(&data, next, end, Layout::Compact, &mut key);
+    if finish != Some(end) {
+        return None;
+    }
+    Some(key)
+}
+
+pub fn write_ed25519(out: &mut [u8], at: usize, key: &[u8; 32]) -> Option<usize> {
+    if at > out.len() || out.len() - at < 75 {
+        return None;
+    }
+    let raw_field = payload::write_length(&mut out, at, Layout::Compact, 74);
+    let field = match raw_field {
+        Some(v) => v,
+        None => {
+            return None;
+        }
+    };
+    let raw_count = payload::write_count(&mut out, field, Layout::Compact, 33);
+    let count = match raw_count {
+        Some(v) => v,
+        None => {
+            return None;
+        }
+    };
+    let algorithm = [0u8; 1];
+    let raw_next = payload::write_array(&mut out, count, Layout::Compact, &algorithm);
+    let next = match raw_next {
+        Some(v) => v,
+        None => {
+            return None;
+        }
+    };
+    let finish = payload::write_array(&mut out, next, Layout::Compact, &key);
+    finish
+}
+
+#[test]
+fn offset_roundtrip_and_short_buffer() {
+    let mut key = [0u8; 32];
+    key[0] = 42;
+    key[31] = 255;
+    let mut out = [177u8; 77];
+    let short = write_ed25519(&mut out, 3, &key);
+    let pristine = [177u8; 77];
+    assert short == None && out == pristine;
+    let finish = write_ed25519(&mut out, 1, &key);
+    assert finish == Some(76) && out[0] == 177 && out[76] == 177;
+    let decoded = ed25519_key(&out, 1, 76);
+    assert decoded == Some(key);
+    let trailing = ed25519_key(&out, 1, 77);
+    let truncated = ed25519_key(&out, 1, 75);
+    let outside = ed25519_key(&out, 3, 78);
+    let reversed = ed25519_key(&out, 76, 1);
+    assert trailing == None && truncated == None && outside == None && reversed == None;
+}
+
+#[test]
+fn rejects_noncanonical_record() {
+    let key = [37u8; 32];
+    let mut out = [0u8; 75];
+    let finish = write_ed25519(&mut out, 0, &key);
+    assert finish == Some(75);
+    // Corrupt every framing byte and the algorithm discriminator in turn.
+    let mut i: usize = 0;
+    while i < 75
+        invariant i <= 75
+        decreases 75 - i
+    {
+        if i <= 10 || i % 2 == 1 {
+            let old_byte = out[i];
+            out[i] = old_byte ^ 1;
+            let invalid = ed25519_key(&out, 0, 75);
+            assert invalid == None;
+            out[i] = old_byte;
+        }
+        i += 1;
+    }
+}

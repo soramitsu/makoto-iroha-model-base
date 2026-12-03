@@ -1,0 +1,14 @@
+[package]
+name = "iroha_model_base"
+version = "0.1.0"
+edition = "2027"
+
+[toolchain]
+makoto = "0.1.0"
+
+[library]
+modules = ["peer_id", "chain_id"]
+
+[dependencies]
+iroha_primitives = { path = "../iroha_primitives" }
+norito = { path = "../norito" }

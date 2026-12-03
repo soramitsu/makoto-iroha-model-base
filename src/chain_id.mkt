@@ -1,0 +1,100 @@
+use payload::Layout;
+
+pub fn decode(data: &[u8], start: usize, end: usize) -> Option<Label> {
+    // A 128-byte label has two two-byte compact prefixes.
+    if end > data.len() || start >= end || end - start > 132 {
+        return None;
+    }
+    let field = match payload::read_field(&data, start, end, Layout::Compact) {
+        Some(v) => v,
+        None => {
+            return None;
+        }
+    };
+    if field.end != end {
+        return None;
+    }
+    let text = match payload::read_string(&data, field.start, end, Layout::Compact) {
+        Some(v) => v,
+        None => {
+            return None;
+        }
+    };
+    if text.end != end || !chain_label::valid(&data, text.start, text.end) {
+        return None;
+    }
+    Some(Label { start: text.start, end: text.end })
+}
+
+pub fn encode(out: &mut [u8], at: usize, label: &[u8]) -> Option<usize> {
+    if !chain_label::valid(&label, 0, label.len()) {
+        return None;
+    }
+    let inner = label.len() + payload::length_size(Layout::Compact, label.len() as u64);
+    let size = inner + payload::length_size(Layout::Compact, inner as u64);
+    if at > out.len() || out.len() - at < size {
+        return None;
+    }
+    let raw_next = payload::write_length(&mut out, at, Layout::Compact, inner as u64);
+    let next = match raw_next {
+        Some(v) => v,
+        None => {
+            return None;
+        }
+    };
+    let finish = payload::write_string(&mut out, next, Layout::Compact, &label);
+    finish
+}
+
+#[test]
+fn mixed_case_and_offsets() {
+    let label = [65u8, 46, 95, 58, 45, 122, 49];
+    let mut out = [255u8; 11];
+    let finish = encode(&mut out, 1, &label);
+    let expected = [255u8, 8, 7, 65, 46, 95, 58, 45, 122, 49, 255];
+    assert finish == Some(10) && out == expected;
+    let decoded = decode(&out, 1, 10);
+    assert decoded == Some(Label { start: 3, end: 10 });
+    let trailing = decode(&out, 1, 11);
+    let truncated = decode(&out, 1, 9);
+    let outside = decode(&out, 1, 12);
+    let reversed = decode(&out, 10, 1);
+    assert trailing == None && truncated == None && outside == None && reversed == None;
+}
+
+#[test]
+fn length_transitions() {
+    let almost = [65u8; 127];
+    let longest = [90u8; 128];
+    let mut out = [0u8; 132];
+    let a = encode(&mut out, 0, &almost);
+    assert a == Some(130) && out[0] == 128 && out[1] == 1 && out[2] == 127;
+    let first = decode(&out, 0, 130);
+    assert first == Some(Label { start: 3, end: 130 });
+    let b = encode(&mut out, 0, &longest);
+    assert b == Some(132) && out[0] == 130 && out[1] == 1 && out[2] == 128 && out[3] == 1;
+    let second = decode(&out, 0, 132);
+    assert second == Some(Label { start: 4, end: 132 });
+}
+
+#[test]
+fn refuses_malformed_input() {
+    let mut out = [201u8; 4];
+    let pristine = [201u8; 4];
+    let invalid = [45u8, 90];
+    let valid_label = [65u8, 90];
+    let bad_label = encode(&mut out, 0, &invalid);
+    let too_small = encode(&mut out, 1, &valid_label);
+    assert bad_label == None && too_small == None && out == pristine;
+    let outer = [130u8, 0, 1, 65];
+    let inner = [3u8, 129, 0, 65];
+    let extra = [3u8, 1, 65, 90];
+    let bad_end = [3u8, 2, 65, 45];
+    let empty = [1u8, 0];
+    let a = decode(&outer, 0, 4);
+    let b = decode(&inner, 0, 4);
+    let c = decode(&extra, 0, 4);
+    let d = decode(&bad_end, 0, 4);
+    let e = decode(&empty, 0, 2);
+    assert a == None && b == None && c == None && d == None && e == None;
+}
