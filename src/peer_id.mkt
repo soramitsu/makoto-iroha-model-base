@@ -2,7 +2,7 @@ use payload::Layout;
 
 // Decode the tagged compact byte sequence shared by a PeerId and a single account controller.
 fn read_key(data: &[u8], start: usize, end: usize, tag: u8, key: &mut [u8]) -> bool {
-    if (key.len() != 32 && key.len() != 33)
+    if (key.len() != 32 && key.len() != 33 && key.len() != 48)
         || end > data.len()
         || start > end
         || end - start != 11 + 2 * key.len() {
@@ -51,6 +51,27 @@ pub fn secp256k1_key(data: &[u8], start: usize, end: usize) -> Option<[u8; 33]> 
     let mut key = [0u8; 33];
     let ok = read_key(&data, start, end, 1, &mut key);
     if ok && (key[0] == 2 || key[0] == 3) { Some(key) } else { None }
+}
+
+pub fn bls_normal_key(data: &[u8], start: usize, end: usize) -> Option<[u8; 48]> {
+    let mut key = [0u8; 48];
+    let ok = read_key(&data, start, end, 2, &mut key);
+    if ok { Some(key) } else { None }
+}
+
+#[test]
+fn bls_key_checks_the_tag_width_and_complete_record() {
+    let mut data = [0u8; 107];
+    data[0] = 106;
+    data[1] = 49;
+    let mut i: usize = 9;
+    while i < data.len() decreases data.len() - i { data[i] = 1; i += 2; }
+    data[10] = 2;
+    let key = bls_normal_key(&data, 0, data.len());
+    let short = bls_normal_key(&data, 0, data.len() - 1);
+    data[10] = 1;
+    let other = bls_normal_key(&data, 0, data.len());
+    assert key == Some([0u8; 48]) && short == None && other == None;
 }
 
 pub fn write_ed25519(out: &mut [u8], at: usize, key: &[u8; 32]) -> Option<usize> {

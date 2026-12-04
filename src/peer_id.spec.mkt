@@ -35,3 +35,6 @@ example write_ed25519([7u8; 74] => [7u8; 74], 0, [0u8; 32]) != Some(75);
 
 /// Extract a structurally canonical compressed secp256k1 key. The caller verifies the curve point.
 pub fn secp256k1_key(data: &[u8], start: usize, end: usize) -> Option<[u8; 33]>;
+
+/// Extract a tagged compact BLS-normal PeerId. The caller verifies the point and its possession.
+pub fn bls_normal_key(data: &[u8], start: usize, end: usize) -> Option<[u8; 48]>;

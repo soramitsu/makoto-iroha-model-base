@@ -68,3 +68,5 @@ iroha_model_base = { path = "../iroha_model_base" }
 ## License
 
 [Apache License 2.0](LICENSE).
+
+`peer_id::bls_normal_key` opens a tagged, 48-byte compact BLS-normal identity. The consuming genesis or certificate verifier checks the point and proof.
