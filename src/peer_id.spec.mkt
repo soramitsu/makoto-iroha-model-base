@@ -32,3 +32,6 @@ example ed25519_key([0u8; 75], 0, 75) == None;
 example ed25519_key([0u8; 75], 0, 75) != Some([0u8; 32]);
 example write_ed25519([7u8; 74] => [7u8; 74], 0, [0u8; 32]) == None;
 example write_ed25519([7u8; 74] => [7u8; 74], 0, [0u8; 32]) != Some(75);
+
+/// Extract a structurally canonical compressed secp256k1 key. The caller verifies the curve point.
+pub fn secp256k1_key(data: &[u8], start: usize, end: usize) -> Option<[u8; 33]>;

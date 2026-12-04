@@ -7,7 +7,7 @@ protocol or frame. Pass exactly one record using an exclusive end offset.
 | Module | Read | Write |
 | --- | --- | --- |
 | [chain_id](src/chain_id.spec.mkt) | `decode(&data, start, end)` returns the original label's byte range | `encode(&mut out, at, &label)` |
-| [peer_id](src/peer_id.spec.mkt) | `ed25519_key(&data, start, end)` returns 32 public key bytes | `write_ed25519(&mut out, at, &key)` |
+| [peer_id](src/peer_id.spec.mkt) | `ed25519_key(&data, start, end)` returns 32 Ed25519 bytes. `secp256k1_key(&data, start, end)` returns 33 compressed secp256k1 bytes | `write_ed25519(&mut out, at, &key)` |
 
 Both writers return the exclusive end or `None` if the value does not fit.
 Both readers reject trailing bytes within the supplied record.
@@ -20,7 +20,7 @@ have different representations.
 
 The 75-byte Ed25519 `PeerId` wraps one public key field. The field contains
 a sequence count followed by 33 individually framed bytes, beginning with
-algorithm zero. A single-signatory account controller has the same record
+algorithm zero. A 77-byte secp256k1 record uses algorithm one and a compressed 33-byte public key. A single-signatory account controller has the same record
 after its variant tag. These functions check wire structure only. Callers
 must validate the point, authenticate signatures and enforce membership
 separately. Other key algorithms and the rest of the Rust model remain
