@@ -65,7 +65,12 @@ fn bls_key_checks_the_tag_width_and_complete_record() {
     data[0] = 106;
     data[1] = 49;
     let mut i: usize = 9;
-    while i < data.len() decreases data.len() - i { data[i] = 1; i += 2; }
+    while i < data.len()
+        decreases data.len() - i
+    {
+        data[i] = 1;
+        i += 2;
+    }
     data[10] = 2;
     let key = bls_normal_key(&data, 0, data.len());
     let short = bls_normal_key(&data, 0, data.len() - 1);
