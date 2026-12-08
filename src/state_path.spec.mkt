@@ -1,0 +1,12 @@
+use payload::Span;
+/// Validate a borrowed 1–16384 byte UTF-8 StatePath under Iroha's frozen NFC
+/// profile. Control, bidi-control, whitespace and the ASCII @, # and $ are excluded.
+pub fn valid(data: &[u8], at: usize, end: usize) -> bool
+    ensures result ==> at < end && end <= data.len() && end - at <= 16384;
+/// Decode a whole canonical compact Norito StatePath frame, returning the original text.
+pub fn open(data: &[u8], used: usize) -> Option<Span>;
+/// Decode a canonical compact Norito Name with the 255-byte bound and its own schema.
+pub fn open_name(data: &[u8], used: usize) -> Option<Span>;
+/// Write a whole canonical compact Norito StatePath frame. Invalid text and short
+/// destinations fail before writing.
+pub fn encode(data: &[u8], at: usize, end: usize, out: &mut [u8]) -> Option<usize>;

@@ -1,0 +1,308 @@
+use payload::Layout;
+
+const SCHEMA: [u8; 16] = [254, 110, 3, 239, 196, 73, 12, 31, 164, 109, 129, 0, 206, 239, 137, 157];
+const NAME_SCHEMA: [u8; 16] = [
+    183,
+    58,
+    107,
+    244,
+    210,
+    158,
+    91,
+    103,
+    188,
+    115,
+    96,
+    215,
+    220,
+    94,
+    165,
+    185,
+];
+#[derive(Copy)]
+struct Scalar {
+    value: u32,
+    next: usize,
+}
+fn scalar(data: &[u8], at: usize) -> Scalar {
+    let first = data[at] as u32;
+    if first < 128 {
+        return Scalar { value: first, next: at + 1 };
+    }
+    let b = data[at + 1] as u32 & 63;
+    if first < 224 {
+        return Scalar { value: ((first & 31) << 6) | b, next: at + 2 };
+    }
+    let c = data[at + 2] as u32 & 63;
+    if first < 240 {
+        return Scalar { value: ((first & 15) << 12) | (b << 6) | c, next: at + 3 };
+    }
+    let d = data[at + 3] as u32 & 63;
+    Scalar { value: ((first & 7) << 18) | (b << 12) | (c << 6) | d, next: at + 4 }
+}
+fn allowed(c: u32) -> bool {
+    !(c <= 32
+        || (c >= 127 && c <= 160)
+        || c == 35
+        || c == 36
+        || c == 64
+        || c == 0x061c
+        || c == 0x1680
+        || (c >= 0x2000 && c <= 0x200a)
+        || c == 0x200e
+        || c == 0x200f
+        || (c >= 0x2028 && c <= 0x202f)
+        || c == 0x205f
+        || (c >= 0x2066 && c <= 0x2069)
+        || c == 0x3000)
+}
+
+fn ordered(decomposed: &[u32], classes: &[u8], size: usize, out: &mut [u32]) {
+    let mut at = 0usize;
+    while at < size
+        decreases size - at
+    {
+        if classes[at] == 0 {
+            out[at] = decomposed[at];
+            at += 1;
+        }
+        let start = at;
+        let mut previous = 0u8;
+        let mut sorted = true;
+        while at < size && classes[at] != 0
+            decreases size - at
+        {
+            if classes[at] < previous {
+                sorted = false;
+            }
+            previous = classes[at];
+            at += 1;
+        }
+        if !sorted {
+            // Stable counting sort bounds the work of descending combining sequences.
+            let mut count = [0usize; 256];
+            let mut i = start;
+            while i < at
+                decreases at - i
+            {
+                count[classes[i] as usize] += 1;
+                i += 1;
+            }
+            let mut next = start;
+            i = 0;
+            while i < 256
+                decreases 256 - i
+            {
+                let n = count[i];
+                count[i] = next;
+                next += n;
+                i += 1;
+            }
+            i = start;
+            while i < at
+                decreases at - i
+            {
+                let c = classes[i] as usize;
+                out[count[c]] = decomposed[i];
+                count[c] += 1;
+                i += 1;
+            }
+        } else {
+            let mut i = start;
+            while i < at
+                decreases at - i
+            {
+                out[i] = decomposed[i];
+                i += 1;
+            }
+        }
+    }
+}
+
+fn canonical(
+    data: &[u8],
+    at: usize,
+    end: usize,
+    parts: &mut [u32],
+    classes: &mut [u8],
+    sorted: &mut [u32],
+) -> bool {
+    let mut size = 0usize;
+    let mut read = at;
+    while read < end
+        decreases end - read
+    {
+        let next = scalar(&data, read);
+        if !allowed(next.value) {
+            return false;
+        }
+        let mut expansion = [0u32; 4];
+        let count = nfc_profile::decompose(next.value, &mut expansion);
+        let mut k = 0usize;
+        while k < count
+            decreases count - k
+        {
+            parts[size] = expansion[k];
+            classes[size] = nfc_profile::combining_class(expansion[k]);
+            size += 1;
+            k += 1;
+        }
+        read = next.next;
+    }
+    ordered(&parts, &classes, size, &mut sorted);
+    let mut starter = size;
+    let mut previous = 0u8;
+    let mut kept = 0usize;
+    let mut i = 0usize;
+    while i < size
+        decreases size - i
+    {
+        let c = sorted[i];
+        let class = nfc_profile::combining_class(c);
+        let pair: Option<u32> = if starter < size && (previous == 0 || previous < class) {
+            nfc_profile::compose(parts[starter], c)
+        } else {
+            None
+        };
+        match pair {
+            Some(composed) => {
+                parts[starter] = composed;
+            }
+            None => {
+                if class == 0 {
+                    starter = kept;
+                }
+                parts[kept] = c;
+                kept += 1;
+                previous = class;
+            }
+        }
+        i += 1;
+    }
+    read = at;
+    i = 0;
+    while read < end && i < kept
+        decreases end - read
+    {
+        let original = scalar(&data, read);
+        if original.value != parts[i] {
+            return false;
+        }
+        read = original.next;
+        i += 1;
+    }
+    read == end && i == kept
+}
+pub fn valid(data: &[u8], at: usize, end: usize) -> bool {
+    if at >= end || end > data.len() || end - at > 16384 {
+        return false;
+    }
+    valid_content(&data, at, end)
+}
+fn valid_content(data: &[u8], at: usize, end: usize) -> bool {
+    let mut i = at;
+    while i < end
+        decreases end - i
+    {
+        if data[i] >= 128 {
+            if !simdutf8::valid_utf8(&data, at, end) {
+                return false;
+            }
+            let first = scalar(&data, at);
+            if first.next == end {
+                return allowed(first.value) && nfc_profile::single(first.value);
+            }
+            if end - at <= 64 {
+                let mut parts = [0u32; 128];
+                let mut classes = [0u8; 128];
+                let mut sorted = [0u32; 128];
+                return canonical(&data, at, end, &mut parts, &mut classes, &mut sorted);
+            }
+            // ASCII expands to one scalar. Every non-ASCII input occupies at least
+            // two bytes and recursively decomposes to at most four scalars.
+            let mut parts = [0u32; 32768];
+            let mut classes = [0u8; 32768];
+            let mut sorted = [0u32; 32768];
+            return canonical(&data, at, end, &mut parts, &mut classes, &mut sorted);
+        }
+        if !allowed(data[i] as u32) {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+pub fn open(data: &[u8], used: usize) -> Option<Span> {
+    open_text(&data, used, SCHEMA, 16384)
+}
+pub fn open_name(data: &[u8], used: usize) -> Option<Span> {
+    open_text(&data, used, NAME_SCHEMA, 255)
+}
+fn open_text(data: &[u8], used: usize, schema: [u8; 16], limit: usize) -> Option<Span> {
+    if used < 42 || used > limit + 43 {
+        return None;
+    }
+    let f = match frame::open_frame(&data, used, &schema, 8) {
+        Some(v) => v,
+        None => {
+            return None;
+        }
+    };
+    if f.layout != Layout::Compact {
+        return None;
+    }
+    let text = match payload::read_string(&data, f.start, used, Layout::Compact) {
+        Some(v) => v,
+        None => {
+            return None;
+        }
+    };
+    if text.end != used || text.end - text.start > limit || !valid(&data, text.start, text.end) {
+        return None;
+    }
+    Some(text)
+}
+pub fn encode(data: &[u8], at: usize, end: usize, out: &mut [u8]) -> Option<usize> {
+    if !valid(&data, at, end) {
+        return None;
+    }
+    let len = end - at;
+    let head = 40 + payload::length_size(Layout::Compact, len as u64);
+    let used = head + len;
+    if used > out.len() {
+        return None;
+    }
+    let wrote = payload::write_length(&mut out, 40, Layout::Compact, len as u64);
+    if wrote != Some(head) {
+        return None;
+    }
+    let mut i = 0usize;
+    while i < len
+        decreases len - i
+    {
+        out[head + i] = data[at + i];
+        i += 1;
+    }
+    let schema = SCHEMA;
+    frame::seal_frame(&mut out, &schema, Layout::Compact, 8, used)
+}
+
+#[test]
+fn path_validates_the_original_range_and_refuses_incomplete_output() {
+    let sample = [32u8, 195, 169, 47, 120, 32];
+    let decomposed = [101u8, 204, 129];
+    let accepted = valid(&sample, 1, 5);
+    let whitespace = valid(&sample, 0, 5);
+    let combining = valid(&decomposed, 0, 3);
+    let reversed = valid(&sample, 3, 2);
+    let over = valid(&sample, 0, 7);
+    assert accepted && !whitespace && !combining && !reversed && !over;
+    let mut short = [222u8; 44];
+    let size = encode(&sample, 1, 5, &mut short);
+    assert size == None && short == [222u8; 44];
+    let mut out = [0u8; 45];
+    let complete = encode(&sample, 1, 5, &mut out);
+    let path = open(&out, 45);
+    let name = open_name(&out, 45);
+    assert complete == Some(45) && path != None && name == None;
+}

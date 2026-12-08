@@ -7,8 +7,9 @@ edition = "2027"
 makoto = "0.1.0"
 
 [library]
-modules = ["peer_id", "chain_id"]
+modules = ["peer_id", "chain_id", "nfc_profile", "state_path"]
 
 [dependencies]
 iroha_primitives = { path = "../iroha_primitives" }
 norito = { path = "../norito" }
+simdutf8 = { path = "../simdutf8" }

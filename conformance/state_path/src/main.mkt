@@ -1,0 +1,235 @@
+fn word() -> Option<usize>
+    uses io
+{
+    let mut n = 0usize;
+    let mut i = 0usize;
+    while i < 4
+        decreases 4 - i
+    {
+        let byte = read_byte();
+        let b = match byte {
+            Some(v) => v,
+            None => {
+                return None;
+            }
+        };
+        n = n | ((b as usize) << ((8 * i) as u32));
+        i += 1;
+    }
+    Some(n)
+}
+fn fill(dest: &mut [u8], size: usize) -> bool
+    uses io
+{
+    if size > dest.len() {
+        return false;
+    }
+    let mut i = 0usize;
+    while i < size
+        decreases size - i
+    {
+        let byte = read_byte();
+        dest[i] = match byte {
+            Some(v) => v,
+            None => {
+                return false;
+            }
+        };
+        i += 1;
+    }
+    true
+}
+fn one() -> bool
+    uses io
+{
+    let a = word();
+    let size = match a {
+        Some(v) => v,
+        None => {
+            return false;
+        }
+    };
+    let b = word();
+    let exact = match b {
+        Some(v) => v,
+        None => {
+            return false;
+        }
+    };
+    let c = word();
+    let frame_size = match c {
+        Some(v) => v,
+        None => {
+            return false;
+        }
+    };
+    let d = word();
+    let accepted = match d {
+        Some(v) => v == 1,
+        None => {
+            return false;
+        }
+    };
+    let mut text = [0u8; 16400];
+    let mut wanted = [0u8; 16500];
+    let mut probe = [0u8; 16500];
+    let t = fill(&mut text, size);
+    let w = fill(&mut wanted, exact);
+    let p = fill(&mut probe, frame_size);
+    if !t || !w || !p || state_path::valid(&text, 0, size) != (exact != 0) {
+        return false;
+    }
+    let mut out = [177u8; 16500];
+    let n = state_path::encode(&text, 0, size, &mut out);
+    if exact == 0 {
+        if n != None || out != [177u8; 16500] {
+            return false;
+        }
+    } else {
+        if n != Some(exact) || out[exact] != 177 {
+            return false;
+        }
+        let mut i = 0usize;
+        while i < exact
+            decreases exact - i
+        {
+            if out[i] != wanted[i] {
+                return false;
+            }
+            i += 1;
+        }
+        let mut tiny = [177u8; 40];
+        let no = state_path::encode(&text, 0, size, &mut tiny);
+        if no != None || tiny != [177u8; 40] {
+            return false;
+        }
+    }
+    let span = state_path::open(&probe, frame_size);
+    match span {
+        None => !accepted,
+        Some(v) => {
+            if !accepted || v.end - v.start != size {
+                return false;
+            }
+            let mut i = 0usize;
+            while i < size
+                decreases size - i
+            {
+                if probe[v.start + i] != text[i] {
+                    return false;
+                }
+                i += 1;
+            }
+            true
+        }
+    }
+}
+fn scalar_sweep() -> bool
+    uses io
+{
+    let mut buf = [0u8; 4];
+    let mut cp = 0u32;
+    let mut mask = 0u8;
+    while cp <= 0x10ffff
+        decreases 0x110000 - cp
+    {
+        if cp % 8 == 0 {
+            let byte = read_byte();
+            mask = match byte {
+                Some(v) => v,
+                None => {
+                    return false;
+                }
+            };
+        }
+        let n = if cp < 128 {
+            buf[0] = cp as u8;
+            1usize
+        } else if cp < 2048 {
+            buf[0] = (192 | (cp >> 6)) as u8;
+            buf[1] = (128 | (cp & 63)) as u8;
+            2usize
+        } else if cp < 65536 {
+            buf[0] = (224 | (cp >> 12)) as u8;
+            buf[1] = (128 | ((cp >> 6) & 63)) as u8;
+            buf[2] = (128 | (cp & 63)) as u8;
+            3usize
+        } else {
+            buf[0] = (240 | (cp >> 18)) as u8;
+            buf[1] = (128 | ((cp >> 12) & 63)) as u8;
+            buf[2] = (128 | ((cp >> 6) & 63)) as u8;
+            buf[3] = (128 | (cp & 63)) as u8;
+            4usize
+        };
+        if state_path::valid(&buf, 0, n) != ((mask & (1u8 << (cp % 8))) != 0) {
+            print_uint(cp as u64);
+            println();
+            return false;
+        }
+        cp += 1;
+    }
+    true
+}
+fn names() -> bool
+    uses io
+{
+    let count_value = word();
+    let count = match count_value {
+        Some(v) => v,
+        None => {
+            return false;
+        }
+    };
+    let mut frame = [0u8; 16500];
+    let mut i = 0usize;
+    while i < count
+        decreases count - i
+    {
+        let frame_len = word();
+        let size = match frame_len {
+            Some(v) => v,
+            None => {
+                return false;
+            }
+        };
+        let accepted = word();
+        let read = fill(&mut frame, size);
+        if !read || (state_path::open_name(&frame, size) != None) != (accepted == Some(1)) {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+fn main() -> u8
+    uses io
+{
+    let rows = word();
+    let count = match rows {
+        Some(v) => v,
+        None => {
+            return 1;
+        }
+    };
+    if count == 0xffffffff {
+        let ok = scalar_sweep();
+        return if ok { 0u8 } else { 3u8 };
+    }
+    if count == 0xfffffffe {
+        let ok = names();
+        return if ok { 0u8 } else { 4u8 };
+    }
+    let mut i = 0usize;
+    while i < count
+        decreases count - i
+    {
+        let ok = one();
+        if !ok {
+            print_uint(i as u64);
+            println();
+            return 2;
+        }
+        i += 1;
+    }
+    0
+}

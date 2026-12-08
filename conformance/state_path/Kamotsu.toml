@@ -1,0 +1,13 @@
+[package]
+name = "state_path_cases"
+version = "0.1.0"
+edition = "2027"
+
+[toolchain]
+makoto = "0.1.0"
+
+[dependencies]
+iroha_model_base = { path = "../.." }
+
+[capabilities]
+io = true

@@ -1,0 +1,52 @@
+
+fn lower(table:u8, value:u32)->usize {
+    let mut lo=0usize;
+    let mut hi=if table==0 {CLASS_END.len()} else if table==1 {DECOMP_KEY.len()} else {SINGLE_NO_END.len()};
+    while lo<hi decreases hi-lo {
+        let m=lo+(hi-lo)/2;
+        let key=if table==0 {CLASS_END[m]} else if table==1 {DECOMP_KEY[m]} else {SINGLE_NO_END[m]};
+        if key<value {lo=m+1;} else {hi=m;}
+    }
+    lo
+}
+pub fn combining_class(scalar:u32)->u8 {
+    let i=lower(0,scalar);
+    if i<CLASS_START.len() && CLASS_START[i]<=scalar {CLASS_VALUE[i]} else {0}
+}
+pub fn decompose(scalar:u32, out:&mut [u32;4])->usize {
+    if scalar>=0xac00 && scalar<0xd7a4 {
+        let offset=scalar-0xac00;
+        out[0]=0x1100+offset/588;
+        out[1]=0x1161+(offset%588)/28;
+        let tail=offset%28;
+        if tail==0 {return 2;}
+        out[2]=0x11a7+tail;return 3;
+    }
+    let i=lower(1,scalar);
+    if i==DECOMP_KEY.len() || DECOMP_KEY[i]!=scalar {out[0]=scalar;return 1;}
+    let code=DECOMP_SPAN[i] as usize;
+    let start=code/8; let size=code%8;
+    let mut j=0usize;
+    while j<size decreases size-j { out[j]=DECOMP_VALUE[start+j];j+=1; }
+    size
+}
+pub fn compose(first:u32,second:u32)->Option<u32> {
+    if first>=0x1100 && first<0x1113 && second>=0x1161 && second<0x1176 {
+        return Some(0xac00+(first-0x1100)*588+(second-0x1161)*28);
+    }
+    if first>=0xac00 && first<0xd7a4 && (first-0xac00)%28==0 && second>=0x11a8 && second<0x11c3 {
+        return Some(first+(second-0x11a7));
+    }
+    let key=((first as u64)<<21)|second as u64;
+    let mut lo=0usize; let mut hi=COMPOSE_KEY.len();
+    while lo<hi decreases hi-lo {
+        let m=lo+(hi-lo)/2;
+        if COMPOSE_KEY[m]<key {lo=m+1;} else {hi=m;}
+    }
+    if lo<COMPOSE_KEY.len() && COMPOSE_KEY[lo]==key {Some(COMPOSE_VALUE[lo])} else {None}
+}
+
+pub fn single(scalar:u32)->bool {
+    let i=lower(2,scalar);
+    i==SINGLE_NO_START.len() || scalar<SINGLE_NO_START[i]
+}

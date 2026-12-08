@@ -1,0 +1,9 @@
+/// Frozen canonical combining class, including zero for unassigned scalars.
+pub fn combining_class(scalar: u32) -> u8;
+/// Recursive canonical decomposition in canonical order, with algorithmic Hangul.
+pub fn decompose(scalar: u32, out: &mut [u32; 4]) -> usize;
+/// A permitted NFC pair composition under the consensus profile.
+pub fn compose(first: u32, second: u32) -> Option<u32>;
+
+/// The complete NFC decision for one Unicode scalar.
+pub fn single(scalar: u32) -> bool;
