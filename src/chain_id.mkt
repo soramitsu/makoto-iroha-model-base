@@ -1,49 +1,103 @@
-use payload::Layout;
+fn accepted(data: &[u8], start: usize, end: usize) -> bool
+    ensures result == valid_label(data, start as int, end as int)
+    ensures result ==> start < end && end <= data.len() && end - start <= 128
+{
+    chain_label::valid(&data, start, end)
+}
 
+// The label bound leaves just three pairs of minimal compact widths.
 pub fn decode(data: &[u8], start: usize, end: usize) -> Option<Label> {
-    // A 128-byte label has two two-byte compact prefixes.
-    if end > data.len() || start >= end || end - start > 132 {
+    if end > data.len() || start >= end || end - start < 3 {
         return None;
     }
-    let field = match payload::read_field(&data, start, end, Layout::Compact) {
-        Some(v) => v,
-        None => {
+    let used = end - start;
+    if used <= 128 {
+        if data[start] != (used - 1) as u8 || data[start + 1] != (used - 2) as u8 {
             return None;
         }
-    };
-    if field.end != end {
-        return None;
-    }
-    let text = match payload::read_string(&data, field.start, end, Layout::Compact) {
-        Some(v) => v,
-        None => {
+        if !accepted(&data, start + 2, end) {
             return None;
         }
-    };
-    if text.end != end || !chain_label::valid(&data, text.start, text.end) {
+        return Some(Label { start: start + 2, end: end });
+    }
+    if used == 130 {
+        if data[start] != 128 || data[start + 1] != 1 || data[start + 2] != 127 {
+            return None;
+        }
+        if !accepted(&data, start + 3, end) {
+            return None;
+        }
+        return Some(Label { start: start + 3, end: end });
+    }
+    if used != 132 || data[start] != 130 || data[start + 1] != 1
+        || data[start + 2] != 128 || data[start + 3] != 1 {
         return None;
     }
-    Some(Label { start: text.start, end: text.end })
+    if !accepted(&data, start + 4, end) {
+        return None;
+    }
+    Some(Label { start: start + 4, end: end })
+}
+
+fn header_width(n: usize) -> usize
+    ensures 2 <= result <= 4
+    ensures n < 127 ==> result == 2
+    ensures n == 127 ==> result == 3
+    ensures n > 127 ==> result == 4
+{
+    if n < 127 { 2usize } else if n == 127 { 3usize } else { 4usize }
+}
+
+// A compact length gains a second byte at 128. The outer length
+// includes the inner prefix, so its transition occurs one byte earlier.
+fn write_prefix(out: &mut [u8], at: usize, n: usize, width: usize)
+    requires 1 <= n <= 128 && at + width + n <= out.len()
+    requires 2 <= width <= 4
+    requires n < 127 ==> width == 2
+    requires n == 127 ==> width == 3
+    requires n > 127 ==> width == 4
+    ensures payload::wrote(old(out), out, at as int, at + width)
+    ensures record(out, at as int, at + width, at + width + n)
+{
+    if n < 127 {
+        out[at] = (n + 1) as u8;
+        out[at + 1] = n as u8;
+        return;
+    }
+    if n == 127 {
+        out[at] = 128;
+        out[at + 1] = 1;
+        out[at + 2] = 127;
+        return;
+    }
+    out[at] = 130;
+    out[at + 1] = 1;
+    out[at + 2] = 128;
+    out[at + 3] = 1;
 }
 
 pub fn encode(out: &mut [u8], at: usize, label: &[u8]) -> Option<usize> {
-    if !chain_label::valid(&label, 0, label.len()) {
+    if !accepted(&label, 0, label.len()) {
         return None;
     }
-    let inner = label.len() + payload::length_size(Layout::Compact, label.len() as u64);
-    let size = inner + payload::length_size(Layout::Compact, inner as u64);
-    if at > out.len() || out.len() - at < size {
+    let n = label.len();
+    let width = header_width(n);
+    if at > out.len() || out.len() - at < n + width {
         return None;
     }
-    let raw_next = payload::write_length(&mut out, at, Layout::Compact, inner as u64);
-    let next = match raw_next {
-        Some(v) => v,
-        None => {
-            return None;
-        }
-    };
-    let finish = payload::write_string(&mut out, next, Layout::Compact, &label);
-    finish
+    let text = at + width;
+    let mut i: usize = 0;
+    while i < n
+        invariant i <= n
+        invariant payload::wrote(old(out), out, at as int, text + n)
+        invariant forall |j in 0..i| out[text + j] == label[j]
+        decreases n - i
+    {
+        out[text + i] = label[i];
+        i += 1;
+    }
+    write_prefix(&mut out, at, n, width);
+    Some(text + n)
 }
 
 #[test]
